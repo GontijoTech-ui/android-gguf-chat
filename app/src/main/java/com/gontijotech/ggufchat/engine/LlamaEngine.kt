@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.flowOn
 class LlamaEngine {
 
     init {
-        System.loadLibrary("gguf_chat_jni")
+        System.loadLibrary("ggufchat_jni")
     }
 
     interface TokenCallback {
