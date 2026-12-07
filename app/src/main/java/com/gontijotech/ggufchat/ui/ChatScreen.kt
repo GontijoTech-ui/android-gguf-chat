@@ -88,9 +88,7 @@ fun ChatScreen(engine: LlamaEngine) {
 
     val messages = remember { mutableStateListOf<ChatMessage>() }
     var inputText by remember { mutableStateOf("") }
-    var systemPrompt by remember {
-        mutableStateOf("És um assistente útil, claro e direto em português.")
-    }
+    val systemPrompt = "És um assistente útil, claro e direto em português."
     var modelLabel by remember { mutableStateOf("Nenhum modelo carregado") }
     var isModelReady by remember { mutableStateOf(false) }
     var isGenerating by remember { mutableStateOf(false) }
