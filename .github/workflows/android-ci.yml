@@ -81,6 +81,15 @@ jobs:
               app/src/main/cpp/llama.cpp
           fi
 
+      - name: Ensure Gradle Wrapper JAR exists
+        run: |
+          mkdir -p gradle/wrapper
+          if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
+            curl -fsSL \
+              https://raw.githubusercontent.com/gradle/gradle/v8.9.0/gradle/wrapper/gradle-wrapper.jar \
+              -o gradle/wrapper/gradle-wrapper.jar
+          fi
+
       - name: Grant execute permission for Gradle
         run: chmod +x gradlew
 
