@@ -2,13 +2,14 @@
 #include <string>
 #include <vector>
 #include <atomic>
-#include <cstring>
+#include <mutex>
 #include "llama.h"
 
 namespace {
     llama_model* g_model = nullptr;
     llama_context* g_ctx = nullptr;
     std::atomic<bool> g_stop_requested{false};
+    std::mutex g_engine_mutex;
 
     void clear_kv_cache() {
         if (!g_ctx) return;
@@ -27,8 +28,20 @@ Java_com_gontijotech_ggufchat_engine_LlamaEngine_nativeInitModel(
         jstring jModelPath,
         jint nCtx,
         jint nThreads) {
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
+    if (!jModelPath) return JNI_FALSE;
+
     const char* path = env->GetStringUTFChars(jModelPath, nullptr);
     if (!path) return JNI_FALSE;
+
+    if (g_ctx) {
+        llama_free(g_ctx);
+        g_ctx = nullptr;
+    }
+    if (g_model) {
+        llama_model_free(g_model);
+        g_model = nullptr;
+    }
 
     llama_backend_init();
 
@@ -41,10 +54,10 @@ Java_com_gontijotech_ggufchat_engine_LlamaEngine_nativeInitModel(
     }
 
     llama_context_params ctx_params = llama_context_default_params();
-    ctx_params.n_ctx = static_cast<uint32_t>(nCtx);
-    ctx_params.n_batch = static_cast<uint32_t>(nCtx);
-    ctx_params.n_threads = nThreads;
-    ctx_params.n_threads_batch = nThreads;
+    ctx_params.n_ctx = static_cast<uint32_t>(nCtx > 0 ? nCtx : 2048);
+    ctx_params.n_batch = ctx_params.n_ctx;
+    ctx_params.n_threads = nThreads > 0 ? nThreads : 4;
+    ctx_params.n_threads_batch = ctx_params.n_threads;
 
     g_ctx = llama_init_from_model(g_model, ctx_params);
     if (!g_ctx) {
@@ -65,7 +78,8 @@ Java_com_gontijotech_ggufchat_engine_LlamaEngine_nativeGenerateStream(
         jint maxTokens,
         jfloat temperature,
         jobject jCallback) {
-    if (!g_model || !g_ctx || !jCallback) return;
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
+    if (!g_model || !g_ctx || !jCallback || !jPrompt) return;
 
     g_stop_requested.store(false);
     clear_kv_cache();
@@ -77,8 +91,7 @@ Java_com_gontijotech_ggufchat_engine_LlamaEngine_nativeGenerateStream(
 
     const llama_vocab* vocab = llama_model_get_vocab(g_model);
 
-    // Tokenização do prompt
-    int n_prompt_tokens = -llama_tokenize(
+    int32_t n_prompt_tokens = -llama_tokenize(
             vocab,
             prompt.c_str(),
             static_cast<int32_t>(prompt.size()),
@@ -107,7 +120,6 @@ Java_com_gontijotech_ggufchat_engine_LlamaEngine_nativeGenerateStream(
         return;
     }
 
-    // Avalia os tokens iniciais do prompt
     llama_batch batch = llama_batch_get_one(
             prompt_tokens.data(),
             static_cast<int32_t>(prompt_tokens.size())
@@ -117,14 +129,15 @@ Java_com_gontijotech_ggufchat_engine_LlamaEngine_nativeGenerateStream(
         return;
     }
 
-    // Configura amostrador (temperatura)
     llama_sampler_chain_params sparams = llama_sampler_chain_default_params();
     llama_sampler* smpl = llama_sampler_chain_init(sparams);
     llama_sampler_chain_add(smpl, llama_sampler_init_temp(temperature));
     llama_sampler_chain_add(smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
 
     jclass cbClass = env->GetObjectClass(jCallback);
-    jmethodID onTokenMethod = env->GetMethodID(cbClass, "onToken", "(Ljava/lang/String;)V");
+    jmethodID onTokenMethod = cbClass
+            ? env->GetMethodID(cbClass, "onToken", "(Ljava/lang/String;)V")
+            : nullptr;
 
     int n_generated = 0;
     int32_t n_cur = static_cast<int32_t>(prompt_tokens.size());
@@ -177,6 +190,7 @@ extern "C"
 JNIEXPORT void JNICALL
 Java_com_gontijotech_ggufchat_engine_LlamaEngine_nativeRelease(JNIEnv*, jobject) {
     g_stop_requested.store(true);
+    std::lock_guard<std::mutex> lock(g_engine_mutex);
     if (g_ctx) {
         llama_free(g_ctx);
         g_ctx = nullptr;
