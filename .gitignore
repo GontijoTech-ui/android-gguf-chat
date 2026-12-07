@@ -1,0 +1,10 @@
+*.gguf
+*.bin
+*.apk
+*.aab
+.gradle/
+build/
+local.properties
+.cxx/
+.idea/
+*.iml
